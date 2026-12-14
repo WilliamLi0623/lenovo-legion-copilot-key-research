@@ -1,0 +1,83 @@
+;; =============================================================================
+;; Lenovo Legion Pro 7 16AFR10H — Copilot Key -> Right Ctrl (Kanata Config)
+;; =============================================================================
+;;
+;; Hardware Background:
+;;   On the Lenovo Legion Pro 7 16AFR10H (ITE IT8380DX EC V1.43) and standard
+;;   Windows Copilot laptops, pressing the physical Copilot key does NOT emit a
+;;   dedicated single scancode. Instead, the EC keyboard matrix emits a rapid
+;;   PS/2 scancode burst (< 5 ms total duration, injected=0):
+;;
+;;     1. Standard press (LShift not pre-held, EC handler 0xFF2A):
+;;        Left Win (E0 5B) + Left Shift (2A) + F23 (6E)
+;;
+;;     2. Pre-held LShift + Copilot (EC handler 0xFF00, or lsft already active):
+;;        Left Win (E0 5B) + F23 (6E)   [while physical Left Shift remains held]
+;;
+;; How This Config Works:
+;;   1. `defchordsv2` buffers `(lmet lsft f23)` over an ultra-short 20 ms window.
+;;      - When Copilot is pressed normally, all 3 keys arrive within ~1-5 ms and
+;;        are swallowed before reaching Windows — zero `LWin`/`LShift` leak, no
+;;        Start Menu popups, and pure `rctl` hold-to-modify (`RCtrl+C`, `RCtrl+V`,
+;;        `RCtrl+Click`, `RCtrl+RShift+T`, etc.).
+;;      - Normal `LWin` / `LShift` shortcuts (`LShift+A`, `LWin+D`, `LWin+E`,
+;;        `LWin+LShift+S`) flush immediately as soon as any non-chord key is
+;;        pressed (0 ms added delay), or after at most 20 ms (~1 frame @ 60 Hz)
+;;        for standalone taps / Shift+Click.
+;;   2. `@f23_rctl` on the base layer handles `LShift` held PRIOR to pressing
+;;      Copilot (e.g., holding `LShift`, then pressing `Copilot + T` or
+;;      `Copilot + Esc` for `Ctrl+Shift+T` / `Ctrl+Shift+Esc`):
+;;      - Because `lsft` was already flushed (> 20 ms ago), pressing Copilot only
+;;        introduces `lmet + f23`. When those fall through to `deflayer base`,
+;;        `@f23_rctl` immediately releases the transient `lmet` and holds `rctl`
+;;        WITHOUT releasing your intentional `lsft` hold.
+;;
+;; Note on `Ctrl + Shift` Order:
+;;   - `LShift (hold) -> Copilot + Key` : Works (`lsft` preserved + `rctl` held).
+;;   - `Copilot (hold) -> RShift + Key` : Works in any order (`rsft` untouched).
+;;   - `Copilot (hold) -> LShift + Key` : Because physical `lsft` (0x2A) is already
+;;     owned by the active `(lmet lsft f23)` hardware chord while Copilot is held,
+;;     press `LShift` slightly before `Copilot` (or use `RShift`) for `Ctrl+Shift`.
+;;
+;; Syntax Check & Usage:
+;;   kanata_windows_tty_winIOv2_x64.exe --check --cfg .\kanata.kbd
+;;   kanata_windows_gui_winIOv2_x64.exe --cfg .\kanata.kbd
+;; =============================================================================
+
+(defcfg
+  ;; Pass through all keys not listed in `defsrc` so we only intercept the three
+  ;; keys involved in the hardware Copilot sequence.
+  process-unmapped-keys yes
+
+  ;; Required by `defchordsv2` for concurrent chord / modifier evaluation.
+  concurrent-tap-hold yes
+
+  ;; Do NOT set `chords-v2-min-idle` > 0 here: Copilot -> RCtrl is a modifier,
+  ;; so pressing Copilot+C immediately (< 50 ms) after typing text must still
+  ;; trigger the chord reliably instead of bypassing chord detection.
+
+  ;; Uncomment on European / International layouts that use Right Alt as AltGr
+  ;; (where Windows synthesizes Left Ctrl alongside Right Alt):
+  ;; windows-altgr add-lctl-release
+)
+
+(defsrc
+  lmet lsft f23
+)
+
+(defalias
+  ;; Fallback for pre-held physical Left Shift + Copilot:
+  ;; Cancels the transient Left Win press while keeping Left Shift intact, and
+  ;; holds Right Ctrl for the duration of F23.
+  f23_rctl (multi (release-key lmet) rctl)
+)
+
+(deflayer base
+  lmet lsft @f23_rctl
+)
+
+;; 5-tuple format:
+;; (participating-keys) action timeout-ms release-behaviour (disabled-layers)
+(defchordsv2
+  (lmet lsft f23) rctl 20 all-released ()
+)
